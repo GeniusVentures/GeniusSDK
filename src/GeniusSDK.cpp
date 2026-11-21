@@ -6,6 +6,7 @@
  */
 
 #include "GeniusSDK.h"
+#include "make_genius_address.hpp"
 
 #include "GeniusSDK.hpp"
 
@@ -202,16 +203,7 @@ namespace
         return metadata;
     }
 
-    GeniusAddress MakeGeniusAddress( const std::string &address )
-    {
-        GeniusAddress ret = {};
-
-        ret.address[0] = '0';
-        ret.address[1] = 'x';
-        std::copy( address.cbegin(), address.cend(), &ret.address[2] );
-
-        return ret;
-    }
+    using sdk_detail::MakeGeniusAddress;
 
     std::shared_ptr<sgns::GeniusNode> GeniusNodeInstance;
     // ponytail: serialize SDK calls with one lock; if this becomes a bottleneck, split node lifetime from read/write API locks.
