@@ -133,7 +133,17 @@ namespace
         config_from_file.DevFraction = document["Cut"].GetString();
         config_from_file.TokenValueInGNUS = document["TokenValue"].GetString();
         config_from_file.TokenID          = tidRes.value();
-        config_from_file.BaseWritePath    = base_path;
+        // Downstream paths concatenate base_path + "name" without a separator
+        // (node data dir, crdt_config); without the slash those land OUTSIDE
+        // base_path as glued sibling names.
+        if ( !base_path.empty() && base_path.back() != '/' && base_path.back() != '\\' )
+        {
+            config_from_file.BaseWritePath = base_path + "/";
+        }
+        else
+        {
+            config_from_file.BaseWritePath = base_path;
+        }
 
         return outcome::success( config_from_file );
     }
