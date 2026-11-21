@@ -347,15 +347,27 @@ GeniusNodeReturnValue_t GeniusSDKProcess( const JsonData_t jsondata )
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto result = GeniusNodeInstance->ProcessImage( std::string{ jsondata } );
-
-        if ( !result.has_value() )
+        // Job structure errors throw (bad_optional_access chain from
+        // ParseBlockSize/ProcessImage); a throw must not escape the FFI
+        // boundary - it would terminate the host process.
+        try
         {
-            ret = GENIUS_NODE_ERROR_PROCESS_IMAGE;
-            std::cerr << "Error processing image: " << result.error() << std::endl;
+            auto result = GeniusNodeInstance->ProcessImage( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+
+            if ( !result.has_value() )
+            {
+                ret = GENIUS_NODE_ERROR_PROCESS_IMAGE;
+                std::cerr << "Error processing image: " << result.error() << std::endl;
+                break;
+            }
+            ret = GENIUS_NODE_RET_OK;
+        }
+        catch ( const std::exception &e )
+        {
+            ret = GENIUS_NODE_INVALID_ARGUMENT;
+            std::cerr << "Error processing image: " << e.what() << std::endl;
             break;
         }
-        ret = GENIUS_NODE_RET_OK;
     } while ( 0 );
 
     return ret;
@@ -373,10 +385,20 @@ bool GeniusSDKCheckJobValidity( const JsonData_t jsondata )
     {
         return false;
     }
-    auto procmgr =
-        sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+    // Create parses the job and throws on structure errors; a throw must not
+    // escape the FFI boundary.
+    try
+    {
+        auto procmgr =
+            sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
 
-    return procmgr.has_value();
+        return procmgr.has_value();
+    }
+    catch ( const std::exception &e )
+    {
+        std::cerr << "GeniusSDKCheckJobValidity: job rejected: " << e.what() << std::endl;
+        return false;
+    }
 }
 
 double GeniusSDKGetGNUSPrice()
@@ -755,13 +777,23 @@ uint64_t GeniusSDKGetCost( const JsonData_t jsondata )
         return 0;
     }
 
-    auto procmgr =
-        sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
-    if ( !procmgr )
+    // GetProcessCost throws on jobs missing model fields (bad_optional_access
+    // chain); a throw must not escape the FFI boundary.
+    try
     {
+        auto procmgr =
+            sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+        if ( !procmgr )
+        {
+            return 0;
+        }
+        return GeniusNodeInstance->GetProcessCost( *procmgr.value() );
+    }
+    catch ( const std::exception &e )
+    {
+        std::cerr << "GeniusSDKGetCost: job rejected: " << e.what() << std::endl;
         return 0;
     }
-    return GeniusNodeInstance->GetProcessCost( *procmgr.value() );
 }
 
 GeniusTokenValue GeniusSDKGetCostGNUS( const JsonData_t jsondata )
@@ -775,27 +807,39 @@ GeniusTokenValue GeniusSDKGetCostGNUS( const JsonData_t jsondata )
         return tv;
     }
 
-    auto procmgr =
-        sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
-    if ( !procmgr )
+    // GetProcessCost throws on jobs missing model fields; a throw must not
+    // escape the FFI boundary.
+    try
     {
+        auto procmgr =
+            sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+        if ( !procmgr )
+        {
+            std::strncpy( tv.value, "0", sizeof( tv.value ) - 1 );
+            tv.value[sizeof( tv.value ) - 1] = '\0';
+            return tv;
+        }
+        uint64_t rawCost = GeniusNodeInstance->GetProcessCost( *procmgr.value() );
+
+        auto fmt = GeniusNodeInstance->FormatTokens( rawCost, sgns::TokenID::FromBytes( { 0x00 } ) );
+        if ( fmt.has_value() )
+        {
+            std::strncpy( tv.value, fmt.value().c_str(), sizeof( tv.value ) - 1 );
+        }
+        else
+        {
+            std::strncpy( tv.value, "0", sizeof( tv.value ) - 1 );
+        }
+        tv.value[sizeof( tv.value ) - 1] = '\0';
+        return tv;
+    }
+    catch ( const std::exception &e )
+    {
+        std::cerr << "GeniusSDKGetCostGNUS: job rejected: " << e.what() << std::endl;
         std::strncpy( tv.value, "0", sizeof( tv.value ) - 1 );
         tv.value[sizeof( tv.value ) - 1] = '\0';
         return tv;
     }
-    uint64_t rawCost = GeniusNodeInstance->GetProcessCost( *procmgr.value() );
-
-    auto fmt = GeniusNodeInstance->FormatTokens( rawCost, sgns::TokenID::FromBytes( { 0x00 } ) );
-    if ( fmt.has_value() )
-    {
-        std::strncpy( tv.value, fmt.value().c_str(), sizeof( tv.value ) - 1 );
-    }
-    else
-    {
-        std::strncpy( tv.value, "0", sizeof( tv.value ) - 1 );
-    }
-    tv.value[sizeof( tv.value ) - 1] = '\0';
-    return tv;
 }
 
 GeniusNodeReturnValue_t GeniusSDKShutdown()
