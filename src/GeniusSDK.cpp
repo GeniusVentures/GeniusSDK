@@ -203,6 +203,18 @@ namespace
         return metadata;
     }
 
+    // FFI char* inputs point into fixed-size caller buffers that may lack a
+    // NUL; bound every read to the declared capacity so a malformed input
+    // cannot scan past the allocation.
+    std::string BoundedString( const char *src, size_t capacity )
+    {
+        if ( src == nullptr )
+        {
+            return {};
+        }
+        return std::string( src, strnlen( src, capacity ) );
+    }
+
     using sdk_detail::MakeGeniusAddress;
 
     std::shared_ptr<sgns::GeniusNode> GeniusNodeInstance;
@@ -233,7 +245,8 @@ const char *GeniusSDKInit( const char *base_path, const char *dev_config )
         SPDLOG_ERROR( "base_path and dev_config must not be empty!" );
         return nullptr;
     }
-    auto cfg = ParseDevConfig( std::string( dev_config ), std::string( base_path ) );
+    auto cfg = ParseDevConfig( BoundedString( dev_config, sizeof( JsonData_t ) ),
+                                    BoundedString( base_path, sizeof( JsonData_t ) ) );
     if ( !cfg )
     {
         SPDLOG_ERROR( "{}", cfg.error().what() );
@@ -261,7 +274,8 @@ const char *GeniusSDKInitWithKey( const char *base_path, const char *dev_config,
         SPDLOG_ERROR( "eth_private_key must not be empty!" );
         return nullptr;
     }
-    auto cfg = ParseDevConfig( std::string( dev_config ), std::string( base_path ) );
+    auto cfg = ParseDevConfig( BoundedString( dev_config, sizeof( JsonData_t ) ),
+                                    BoundedString( base_path, sizeof( JsonData_t ) ) );
     if ( !cfg )
     {
         SPDLOG_ERROR( "{}", cfg.error().what() );
@@ -290,7 +304,8 @@ const char *GeniusSDKInitWithMnemonic( const char *base_path, const char *dev_co
         SPDLOG_ERROR( "mnemonic must not be empty!" );
         return nullptr;
     }
-    auto cfg = ParseDevConfig( std::string( dev_config ), std::string( base_path ) );
+    auto cfg = ParseDevConfig( BoundedString( dev_config, sizeof( JsonData_t ) ),
+                                    BoundedString( base_path, sizeof( JsonData_t ) ) );
     if ( !cfg )
     {
         SPDLOG_ERROR( "{}", cfg.error().what() );
@@ -348,7 +363,8 @@ bool GeniusSDKCheckJobValidity( const JsonData_t jsondata )
     {
         return false;
     }
-    auto procmgr = sgns::sgprocessing::ProcessingManager::Create( jsondata );
+    auto procmgr =
+        sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
 
     return procmgr.has_value();
 }
@@ -508,8 +524,8 @@ GeniusNodeReturnValue_t GeniusSDKMint( uint64_t      amount,
         }
         auto result = GeniusNodeInstance->MintTokens(
             amount,
-            std::string( transaction_hash ),
-            std::string( chain_id ),
+            BoundedString( transaction_hash, sizeof( JsonData_t ) ),
+            BoundedString( chain_id, sizeof( JsonData_t ) ),
             sgns::TokenID::FromBytes( token_id.data, sizeof( token_id.data ) ) );
 
         if ( !result.has_value() )
@@ -542,7 +558,7 @@ GeniusNodeReturnValue_t GeniusSDKMintGNUS( const GeniusTokenValue *amount,
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto parseRes = GeniusNodeInstance->ParseTokens( std::string( amount->value ),
+        auto parseRes = GeniusNodeInstance->ParseTokens( BoundedString( amount->value, sizeof( GeniusTokenValue ) ),
                                                          sgns::TokenID::FromBytes( { 0x00 } ) );
         if ( !parseRes.has_value() )
         {
@@ -640,7 +656,7 @@ GeniusNodeReturnValue_t GeniusSDKTransfer( uint64_t amount, GeniusAddress *dest,
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        std::string destination( dest->address );
+        std::string destination = BoundedString( dest->address, sizeof( GeniusAddress ) );
         auto        result = GeniusNodeInstance->TransferFunds(
             amount,
             destination,
@@ -677,7 +693,7 @@ GeniusNodeReturnValue_t GeniusSDKTransferGNUS( const GeniusTokenValue *amount, G
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto parseRes = GeniusNodeInstance->ParseTokens( std::string( amount->value ),
+        auto parseRes = GeniusNodeInstance->ParseTokens( BoundedString( amount->value, sizeof( GeniusTokenValue ) ),
                                                          sgns::TokenID::FromBytes( { 0x00 } ) );
         if ( !parseRes.has_value() )
         {
@@ -729,7 +745,8 @@ uint64_t GeniusSDKGetCost( const JsonData_t jsondata )
         return 0;
     }
 
-    auto procmgr = sgns::sgprocessing::ProcessingManager::Create( jsondata );
+    auto procmgr =
+        sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
     if ( !procmgr )
     {
         return 0;
@@ -748,7 +765,8 @@ GeniusTokenValue GeniusSDKGetCostGNUS( const JsonData_t jsondata )
         return tv;
     }
 
-    auto procmgr = sgns::sgprocessing::ProcessingManager::Create( jsondata );
+    auto procmgr =
+        sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
     if ( !procmgr )
     {
         std::strncpy( tv.value, "0", sizeof( tv.value ) - 1 );
@@ -879,7 +897,8 @@ GeniusNodeReturnValue_t GeniusSDKAddAccountWithMnemonic( const char *mnemonic )
     {
         return GENIUS_NODE_INVALID_ARGUMENT;
     }
-    if ( GeniusNodeInstance->AddAccountWithMnemonic( std::string( mnemonic ) ).has_value() )
+    if ( GeniusNodeInstance->AddAccountWithMnemonic(
+             BoundedString( mnemonic, GENIUS_SDK_MAX_MNEMONIC_SIZE ) ).has_value() )
     {
         return GENIUS_NODE_RET_OK;
     }
@@ -997,7 +1016,7 @@ GeniusNodeReturnValue_t GeniusSDKSetPayoutAddress( const char *public_address )
         return GENIUS_NODE_INVALID_ARGUMENT;
     }
 
-    if ( GeniusNodeInstance->SetPayoutAddress( public_address ).has_value() )
+    if ( GeniusNodeInstance->SetPayoutAddress( BoundedString( public_address, sizeof( GeniusAddress ) ) ).has_value() )
     {
         return GENIUS_NODE_RET_OK;
     }
@@ -1046,7 +1065,7 @@ GeniusTransactionStatus_t GeniusSDKGetTransactionStatus( const char *tx_id )
         return GENIUS_TX_STATUS_INVALID;
     }
 
-    auto status = GeniusNodeInstance->GetTransactionStatus( std::string( tx_id ) );
+    auto status = GeniusNodeInstance->GetTransactionStatus( BoundedString( tx_id, sizeof( JsonData_t ) ) );
 
     return static_cast<GeniusTransactionStatus>( static_cast<int>( status ) );
 }
@@ -1136,7 +1155,7 @@ GeniusArray GeniusSDKGetTaskResult( const char *task_id )
         return { 0, nullptr };
     }
 
-    auto result = GeniusNodeInstance->GetTaskResult( std::string( task_id ) );
+    auto result = GeniusNodeInstance->GetTaskResult( BoundedString( task_id, sizeof( JsonData_t ) ) );
     if ( !result.has_value() )
     {
         return { 0, nullptr };
@@ -1171,7 +1190,8 @@ GeniusNodeReturnValue_t GeniusSDKRegisterChild( const char *main_address, Genius
             break;
         }
         auto proto_metadata = ToRegistrationMetadataProto( metadata );
-        auto result         = GeniusNodeInstance->RegisterChild( std::string( main_address ), proto_metadata );
+        auto result         =
+            GeniusNodeInstance->RegisterChild( BoundedString( main_address, sizeof( GeniusAddress ) ), proto_metadata );
 
         if ( !result.has_value() )
         {
@@ -1212,7 +1232,7 @@ GeniusNodeReturnValue_t GeniusSDKGetRegistrationsForMain( const char            
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto result = GeniusNodeInstance->GetRegistrationsForMain( std::string( main_address ) );
+        auto result = GeniusNodeInstance->GetRegistrationsForMain( BoundedString( main_address, sizeof( GeniusAddress ) ) );
 
         if ( !result.has_value() )
         {
@@ -1255,7 +1275,7 @@ uint64_t GeniusSDKGetChildBalance( const char *child_address, GeniusTokenID toke
         return 0;
     }
 
-    return GeniusNodeInstance->GetChildBalance( std::string( child_address ),
+    return GeniusNodeInstance->GetChildBalance( BoundedString( child_address, sizeof( GeniusAddress ) ),
                                                 sgns::TokenID::FromBytes( token_id.data, sizeof( token_id.data ) ) );
 }
 
@@ -1268,7 +1288,7 @@ uint64_t GeniusSDKGetChildBalanceAll( const char *child_address )
         return 0;
     }
 
-    return GeniusNodeInstance->GetChildBalance( std::string( child_address ) );
+    return GeniusNodeInstance->GetChildBalance( BoundedString( child_address, sizeof( GeniusAddress ) ) );
 }
 
 GeniusNodeReturnValue_t GeniusSDKFundChild( uint64_t amount, const char *child_address, GeniusTokenID token_id )
@@ -1289,7 +1309,7 @@ GeniusNodeReturnValue_t GeniusSDKFundChild( uint64_t amount, const char *child_a
         }
         auto result = GeniusNodeInstance->TransferFunds(
             amount,
-            std::string( child_address ),
+            BoundedString( child_address, sizeof( GeniusAddress ) ),
             sgns::TokenID::FromBytes( token_id.data, sizeof( token_id.data ) ) );
         if ( !result.has_value() )
         {
@@ -1323,7 +1343,7 @@ GeniusNodeReturnValue_t GeniusSDKFundChildGNUS( const GeniusTokenValue *amount, 
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto parseRes = GeniusNodeInstance->ParseTokens( std::string( amount->value ),
+        auto parseRes = GeniusNodeInstance->ParseTokens( BoundedString( amount->value, sizeof( GeniusTokenValue ) ),
                                                          sgns::TokenID::FromBytes( { 0x00 } ) );
         if ( !parseRes.has_value() )
         {
@@ -1354,7 +1374,7 @@ GeniusNodeReturnValue_t GeniusSDKRecoverFromChild( uint64_t amount, const char *
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto result = GeniusNodeInstance->RecoverFromChild( std::string( child_address ), amount,
+        auto result = GeniusNodeInstance->RecoverFromChild( BoundedString( child_address, sizeof( GeniusAddress ) ), amount,
             sgns::TokenID::FromBytes( token_id.data, sizeof( token_id.data ) ) );
         if ( !result.has_value() )
         {
@@ -1388,7 +1408,7 @@ GeniusNodeReturnValue_t GeniusSDKRecoverFromChildGNUS( const GeniusTokenValue *a
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto parseRes = GeniusNodeInstance->ParseTokens( std::string( amount->value ),
+        auto parseRes = GeniusNodeInstance->ParseTokens( BoundedString( amount->value, sizeof( GeniusTokenValue ) ),
                                                          sgns::TokenID::FromBytes( { 0x00 } ) );
         if ( !parseRes.has_value() )
         {
@@ -1477,7 +1497,7 @@ GeniusNodeReturnValue_t GeniusSDKRevokeChild( const char *child_address )
             ret = GENIUS_NODE_INVALID_ARGUMENT;
             break;
         }
-        auto result = GeniusNodeInstance->RevokeChild( std::string( child_address ) );
+        auto result = GeniusNodeInstance->RevokeChild( BoundedString( child_address, sizeof( GeniusAddress ) ) );
 
         if ( !result.has_value() )
         {
