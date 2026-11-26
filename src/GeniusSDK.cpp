@@ -225,6 +225,19 @@ namespace
         return std::string( src, strnlen( src, capacity ) );
     }
 
+    // Job JSON is not a fixed-capacity field: every real caller passes a
+    // NUL-terminated string sized to the whole job (the wallet accepts jobs
+    // up to 5 MB), so JsonData_t's declared 2048 is not its capacity.
+    // Bounding the job read there cut every job longer than 2048 bytes in
+    // half and GetCost/Process answered 0 with no error. This bound only
+    // stops an unbounded scan over garbage; callers must NUL-terminate.
+    constexpr size_t jobJsonMaxBytes = 5 * 1024 * 1024;
+
+    std::string BoundedJobJson( const char *src )
+    {
+        return BoundedString( src, jobJsonMaxBytes );
+    }
+
     using sdk_detail::MakeGeniusAddress;
 
     std::shared_ptr<sgns::GeniusNode> GeniusNodeInstance;
@@ -352,7 +365,7 @@ GeniusNodeReturnValue_t GeniusSDKProcess( const JsonData_t jsondata )
         // boundary - it would terminate the host process.
         try
         {
-            auto result = GeniusNodeInstance->ProcessImage( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+            auto result = GeniusNodeInstance->ProcessImage( BoundedJobJson( jsondata ) );
 
             if ( !result.has_value() )
             {
@@ -390,7 +403,7 @@ bool GeniusSDKCheckJobValidity( const JsonData_t jsondata )
     try
     {
         auto procmgr =
-            sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+            sgns::sgprocessing::ProcessingManager::Create( BoundedJobJson( jsondata ) );
 
         return procmgr.has_value();
     }
@@ -782,7 +795,7 @@ uint64_t GeniusSDKGetCost( const JsonData_t jsondata )
     try
     {
         auto procmgr =
-            sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+            sgns::sgprocessing::ProcessingManager::Create( BoundedJobJson( jsondata ) );
         if ( !procmgr )
         {
             return 0;
@@ -812,7 +825,7 @@ GeniusTokenValue GeniusSDKGetCostGNUS( const JsonData_t jsondata )
     try
     {
         auto procmgr =
-            sgns::sgprocessing::ProcessingManager::Create( BoundedString( jsondata, sizeof( JsonData_t ) ) );
+            sgns::sgprocessing::ProcessingManager::Create( BoundedJobJson( jsondata ) );
         if ( !procmgr )
         {
             std::strncpy( tv.value, "0", sizeof( tv.value ) - 1 );
