@@ -21,12 +21,14 @@
 #include <string>
 #include <cstring>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 
 #include "account/GeniusNode.hpp"
 
 #include <boost/algorithm/hex.hpp>
 #include <boost/exception/all.hpp>
+#include <boost/interprocess/sync/file_lock.hpp>
 #include <boost/multiprecision/cpp_int/import_export.hpp>
 #include <boost/outcome.hpp>
 #include <rapidjson/document.h>
@@ -244,6 +246,55 @@ namespace
     // ponytail: serialize SDK calls with one lock; if this becomes a bottleneck, split node lifetime from read/write API locks.
     std::recursive_mutex GeniusSDKMutex;
 
+    // ponytail: single-instance guard, one data dir per process (the desktop
+    // double-launch case). boost::interprocess::file_lock is fcntl-based on
+    // POSIX (per-process), LockFile on Windows; both stop a second process,
+    // neither stops a re-Init in the same process - that just replaces the node.
+    std::unique_ptr<boost::interprocess::file_lock> InstanceLock;
+
+    bool AcquireInstanceLock( const char *base_path )
+    {
+        namespace bip = boost::interprocess;
+        try
+        {
+            const auto lock_path = std::filesystem::path( base_path ) / ".genius_sdk_instance.lock";
+            std::filesystem::create_directories( lock_path.parent_path() );
+            std::ofstream( lock_path, std::ios::app ); // file_lock needs an existing file
+            auto lock = std::make_unique<bip::file_lock>( lock_path.string().c_str() );
+            if ( !lock->try_lock() )
+            {
+                SPDLOG_ERROR( "another GeniusSDK instance is already running on {}", lock_path.string() );
+                return false;
+            }
+            if ( InstanceLock )
+            {
+                InstanceLock->unlock(); // a previous Init in this process: switch dirs
+            }
+            InstanceLock = std::move( lock );
+            return true;
+        }
+        catch ( const std::exception &e )
+        {
+            SPDLOG_ERROR( "instance lock error: {}", e.what() );
+            return false;
+        }
+    }
+
+    void ReleaseInstanceLock()
+    {
+        if ( InstanceLock )
+        {
+            try
+            {
+                InstanceLock->unlock();
+            }
+            catch ( ... )
+            {
+            }
+            InstanceLock.reset();
+        }
+    }
+
     const char *MakeInitReturnValue( const char *base_path )
     {
         thread_local std::string ret_val;
@@ -275,9 +326,14 @@ const char *GeniusSDKInit( const char *base_path, const char *dev_config )
         SPDLOG_ERROR( "{}", cfg.error().what() );
         return nullptr;
     }
+    if ( !AcquireInstanceLock( base_path ) )
+    {
+        return nullptr;
+    }
     GeniusNodeInstance = sgns::GeniusNode::New( cfg.value(), sgns::AccountSource{ sgns::NewAccount{} } );
     if ( !GeniusNodeInstance )
     {
+        ReleaseInstanceLock();
         return nullptr;
     }
     return MakeInitReturnValue( base_path );
@@ -305,9 +361,14 @@ const char *GeniusSDKInitWithKey( const char *base_path, const char *dev_config,
         return nullptr;
     }
     std::string key_copy( eth_private_key );
+    if ( !AcquireInstanceLock( base_path ) )
+    {
+        return nullptr;
+    }
     GeniusNodeInstance = sgns::GeniusNode::New( cfg.value(), sgns::AccountSource{ sgns::FromPrivateKey{ key_copy } } );
     if ( !GeniusNodeInstance )
     {
+        ReleaseInstanceLock();
         return nullptr;
     }
     return MakeInitReturnValue( base_path );
@@ -335,10 +396,15 @@ const char *GeniusSDKInitWithMnemonic( const char *base_path, const char *dev_co
         return nullptr;
     }
     std::string mnemonic_copy( mnemonic );
+    if ( !AcquireInstanceLock( base_path ) )
+    {
+        return nullptr;
+    }
     GeniusNodeInstance = sgns::GeniusNode::New( cfg.value(),
                                                 sgns::AccountSource{ sgns::FromMnemonic{ mnemonic_copy } } );
     if ( !GeniusNodeInstance )
     {
+        ReleaseInstanceLock();
         return nullptr;
     }
     return MakeInitReturnValue( base_path );
@@ -865,6 +931,7 @@ GeniusNodeReturnValue_t GeniusSDKShutdown()
         GeniusNodeInstance.reset(); // Explicitly destroy the shared_ptr
         std::cout << "GeniusSDK: GeniusNodeInstance has been shut down\n";
     }
+    ReleaseInstanceLock();
     return ret;
 }
 
