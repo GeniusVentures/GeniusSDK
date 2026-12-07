@@ -316,6 +316,28 @@ set(AsyncIOManager_LIBRARY_DIR "${THIRDPARTY_BUILD_DIR}/AsyncIOManager/lib")
 set(AsyncIOManager_DIR "${THIRDPARTY_BUILD_DIR}/AsyncIOManager/lib/cmake/AsyncIOManager")
 find_package(AsyncIOManager CONFIG REQUIRED)
 
+
+set(pugixml_DIR         "${_THIRDPARTY_BUILD_DIR}/pugixml/lib/cmake/pugixml")
+set(nlohmann_json_DIR   "${_THIRDPARTY_BUILD_DIR}/json/share/cmake/nlohmann_json")
+set(httplib_DIR         "${_THIRDPARTY_BUILD_DIR}/minio-cpp/lib/cmake/httplib")
+set(miniocpp_DIR        "${_THIRDPARTY_BUILD_DIR}/minio-cpp/lib/cmake/miniocpp")
+
+if(POLICY CMP0167)
+    cmake_policy(SET CMP0167 OLD)
+endif()
+set(ZLIB_DIR "${_THIRDPARTY_BUILD_DIR}/zlib/lib/cmake/zlib")
+set(ZLIB_ROOT "${_THIRDPARTY_BUILD_DIR}/zlib")
+if(EXISTS "${ZLIB_DIR}/ZLIB-static.cmake")
+    include("${ZLIB_DIR}/ZLIB-static.cmake")
+endif()
+set(ZLIB_SUPERBUILD_TARGETS_FILE "${ZLIB_DIR}/ZLIB-static.cmake" CACHE FILEPATH
+    "sgns-blockstore ZLIB targets file (consumer-side import)")
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../cmake")
+find_package(httplib CONFIG REQUIRED)
+find_package(miniocpp CONFIG REQUIRED)
+set(sgns-blockstore_DIR "${_THIRDPARTY_BUILD_DIR}/sgns-blockstore/lib/cmake/sgns-blockstore")
+find_package(sgns-blockstore CONFIG REQUIRED)
+
 # gnus_upnp
 set(gnus_upnp_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/gnus_upnp/include")
 set(gnus_upnp_LIBRARY_DIR "${THIRDPARTY_BUILD_DIR}/gnus_upnp/lib")
