@@ -667,6 +667,17 @@ jobs:
         working-directory: ${{github.workspace}}/GeniusSDK
         id: create-release-tag
         shell: bash
+        env:
+          # GeniusWallet 1b3ac32 (#300) / SuperGenius 475aa32bd precedent:
+          # release delete/view/create and the tag-ref REST DELETE are
+          # same-repo Contents operations covered by the workflow-level
+          # `permissions: contents: write` - the ephemeral GITHUB_TOKEN
+          # replaces the GNUS_TOKEN_1 PAT, which 403s on release creation.
+          # The job-level GH_TOKEN stays GNUS_TOKEN_1 for the cross-repo
+          # thirdparty/SuperGenius/zkLLVM downloads. `gh release create
+          # --target` (REST) already avoids the workflows-scope git-push
+          # restriction noted below, and REST only needs contents: write.
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo "Checking if release $RELEASE_TAG exists..."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
@@ -692,4 +703,8 @@ jobs:
         if: github.ref_name == 'main' || github.ref_name == 'develop' || env.IS_TAG == 'true'
         working-directory: ${{github.workspace}}/GeniusSDK/
         shell: bash
+        env:
+          # Same-repo Contents operation - GITHUB_TOKEN covers it via the
+          # workflow-level contents: write. See the create-release-tag note.
+          GH_TOKEN: ${{ github.token }}
         run: gh release upload ${RELEASE_TAG} "${BUILD_DIRECTORY}/${FILE_NAME}" --clobber
