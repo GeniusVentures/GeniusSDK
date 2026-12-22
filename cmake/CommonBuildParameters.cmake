@@ -7,16 +7,18 @@ set(BOOST_PATCH_VERSION "0" CACHE STRING "Boost Patch Version")
 set(BOOST_VERSION "${BOOST_MAJOR_VERSION}.${BOOST_MINOR_VERSION}.${BOOST_PATCH_VERSION}")
 set(BOOST_VERSION_2U "${BOOST_MAJOR_VERSION}_${BOOST_MINOR_VERSION}")
 
+# MoltenVK static install: single self-contained archive (prelinks
+# ShaderConverter/SPIRV-Cross/SPIRV-Tools) + Vulkan headers.  The former
+# xcodebuild flow installed moltenvk/build/lib/MoltenVK.xcframework; the
+# thirdparty CMake ExternalProject (build/cmake/MoltenVKStatic.cmake) now
+# installs moltenvk/{include,lib/libMoltenVK.a} instead.  Pointing
+# find_package(Vulkan) at the removed xcframework fails at generate time
+# with "Unable to parse plist file".  build/OSX and build/iOS set the same
+# values before including this file; repeated here so this file stays
+# self-contained for any other Apple entry point.
 if(APPLE)
-    if(IOS)
-        # Settings specifically for iOS
-        set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/moltenvk/build/include")
-        set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/moltenvk/build/lib/MoltenVK.xcframework")
-    else()
-        # Settings for macOS
-        set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/moltenvk/build/include")
-        set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/moltenvk/build/lib/MoltenVK.xcframework")
-    endif()
+    set(Vulkan_INCLUDE_DIR "${THIRDPARTY_BUILD_DIR}/moltenvk/include")
+    set(Vulkan_LIBRARY "${THIRDPARTY_BUILD_DIR}/moltenvk/lib/libMoltenVK.a")
 endif()
 
 set(VulkanHeaders_DIR "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/share/cmake/VulkanHeaders" CACHE PATH "Path to Vulkan-Headers install folder")
@@ -40,6 +42,36 @@ endif()
 set_target_properties(Vulkan::Vulkan PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${THIRDPARTY_BUILD_DIR}/Vulkan-Headers/include"
 )
+
+# On macOS, libMoltenVK.a contains Objective-C code that calls Metal.
+# The ObjC runtime (-lobjc) and Metal frameworks must be linked by
+# every consumer of Vulkan::Vulkan or the linker fails with undefined
+# _objc_msgSend / _objc_retain / _objc_release etc.
+# AppKit does not exist on iOS (ld: framework 'AppKit' not found); MoltenVK
+# uses UIKit there, mirroring the gating in SGProcessors.
+# libMoltenVK.a also embeds ObjC categories (MTLSamplerDescriptor+MoltenVK
+# etc.) whose category symbols are LOCAL: static-archive linking never pulls
+# them, so without -ObjC vkCreateSampler dies in
+# doesNotRecognizeSelector: setBorderColorMVK:.
+# Mirrors SuperGenius build/CommonBuildParameters.cmake + build/OSX, build/iOS.
+if(APPLE)
+    target_link_libraries(Vulkan::Vulkan INTERFACE
+        "-framework Metal"
+        "-framework IOSurface"
+        "-framework QuartzCore"
+        "-framework Foundation"
+        "-framework CoreFoundation"
+        "-framework CoreGraphics"
+        "-framework IOKit"
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        target_link_libraries(Vulkan::Vulkan INTERFACE "-framework AppKit")
+    else()
+        target_link_libraries(Vulkan::Vulkan INTERFACE "-framework UIKit")
+    endif()
+
+    set_property(TARGET Vulkan::Vulkan APPEND PROPERTY INTERFACE_LINK_OPTIONS "-Wl,-ObjC")
+endif()
 
 set(ZLIB_DIR "${THIRDPARTY_BUILD_DIR}/zlib/lib/cmake/zlib")
 find_package(ZLIB CONFIG REQUIRED)
